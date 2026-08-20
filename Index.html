@@ -24,6 +24,17 @@
     tr:hover{background:#fafbfd}
     .warn{background:#fff4e5;border-radius:10px;padding:14px;margin-top:16px}
     .warn h3{color:#b65c00;margin:0 0 8px}
+    .valBox{border-radius:10px;padding:14px}
+    .valBox.err{background:#fdecea;border:1px solid #f4b3ac}
+    .valBox.warnOnly{background:#fff8e1;border:1px solid #ffe08a}
+    .valBox.ok{background:#e8f7ef;border:1px solid #a9e4c4}
+    .valBox h3{margin:0 0 8px;font-size:14px}
+    .valBox.err h3{color:#c0392b}
+    .valBox.warnOnly h3{color:#b6860c}
+    .valBox.ok h3{color:#1a7f4f}
+    .valList{max-height:180px;overflow:auto;font-size:12.5px}
+    .valList div{padding:3px 0;border-bottom:1px dashed #ddd}
+    .badge{display:inline-block;background:#fff;border-radius:6px;padding:1px 6px;font-size:11px;margin-right:6px;border:1px solid #ddd}
     @media(max-width:900px){.grid2{grid-template-columns:1fr}}
   </style>
 </head>
@@ -45,6 +56,8 @@
     <button onclick="loadData()">Tải lại dữ liệu</button>
     <span id="loading" style="color:#999"></span>
   </div>
+
+  <div id="validationBox" style="display:none;margin-bottom:16px"></div>
 
   <div class="kpis">
     <div class="kpi"><div class="label">Tổng Thu</div><div class="value thu" id="kpiThu">–</div></div>
@@ -102,7 +115,29 @@
       document.getElementById('loading').innerText = '';
       const sel = document.getElementById('fNV');
       sel.innerHTML = '<option value="ALL">Tất cả</option>' + data.nvList.map(nv => `<option value="${nv}">${nv}</option>`).join('');
+      renderValidation(data.validation);
       render();
+    }
+
+    function renderValidation(v){
+      const box = document.getElementById('validationBox');
+      box.style.display = 'block';
+      if (!v || (v.errors.length===0 && v.warnings.length===0)) {
+        box.innerHTML = `<div class="valBox ok"><h3>✅ Dữ liệu sạch — đã kiểm tra ${v?v.totalRows:0} dòng, không phát hiện lỗi.</h3></div>`;
+        return;
+      }
+      const cls = v.errors.length ? 'err' : 'warnOnly';
+      let html = `<div class="valBox ${cls}"><h3>`;
+      html += v.errors.length ? `🚫 Phát hiện ${v.errors.length} lỗi dữ liệu` : `⚠️ Phát hiện ${v.warnings.length} nghi ngờ trùng lặp`;
+      html += ` (đã quét ${v.totalRows} dòng) — số liệu bên dưới có thể KHÔNG chính xác cho đến khi sửa.</h3>`;
+      if (v.errors.length) {
+        html += '<div class="valList">' + v.errors.slice(0,100).map(e=>`<div><span class="badge">Dòng ${e.row}</span>${e.issue}</div>`).join('') + '</div>';
+      }
+      if (v.warnings.length) {
+        html += '<div style="margin-top:8px;font-weight:600;color:#b6860c">Nghi trùng lặp:</div><div class="valList">' + v.warnings.slice(0,100).map(e=>`<div><span class="badge">Dòng ${e.row}</span>${e.issue}</div>`).join('') + '</div>';
+      }
+      html += '</div>';
+      box.innerHTML = html;
     }
 
     function currentRaw(){
