@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <style>
+    body{font-family:'Segoe UI',Arial,sans-serif;background:#f4f6f9;margin:0;padding:16px;color:#1f2430}
+    h1{font-size:20px;margin:0 0 12px}
+    .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px;background:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+    select,button{padding:6px 10px;border-radius:6px;border:1px solid #d7dbe3;font-size:14px}
+    button{background:#2f6fed;color:#fff;border:none;cursor:pointer}
+    .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+    .kpi{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+    .kpi .label{font-size:12px;color:#7a8291}
+    .kpi .value{font-size:20px;font-weight:700;margin-top:4px}
+    .thu{color:#0d9f5b}.chi{color:#e0473d}.net{color:#2f6fed}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
+    .card{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+    .card h3{margin:0 0 10px;font-size:14px;color:#333}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:6px 8px;border-bottom:1px solid #eee;text-align:right}
+    th:first-child,td:first-child{text-align:left}
+    tr:hover{background:#fafbfd}
+    .warn{background:#fff4e5;border-radius:10px;padding:14px;margin-top:16px}
+    .warn h3{color:#b65c00;margin:0 0 8px}
+    @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <h1>📊 Dashboard Đối soát Thu – Chi theo Nhân viên</h1>
+
+  <div class="toolbar">
+    <label>Nhân viên:</label>
+    <select id="fNV"><option value="ALL">Tất cả</option></select>
+
+    <label>Xem theo:</label>
+    <select id="fGranularity">
+      <option value="byDay">Ngày</option>
+      <option value="byWeek">Tuần</option>
+      <option value="byMonth">Tháng</option>
+      <option value="byQuarter">Quý</option>
+    </select>
+
+    <button onclick="loadData()">Tải lại dữ liệu</button>
+    <span id="loading" style="color:#999"></span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="label">Tổng Thu</div><div class="value thu" id="kpiThu">–</div></div>
+    <div class="kpi"><div class="label">Tổng Chi</div><div class="value chi" id="kpiChi">–</div></div>
+    <div class="kpi"><div class="label">Chênh lệch (Còn lại)</div><div class="value net" id="kpiNet">–</div></div>
+    <div class="kpi"><div class="label">Chi chưa phân loại</div><div class="value chi" id="kpiChua">–</div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Thu – Chi theo thời gian</h3>
+      <canvas id="chartTime" height="220"></canvas>
+    </div>
+    <div class="card">
+      <h3>Cơ cấu Thu</h3>
+      <canvas id="chartThuCat" height="220"></canvas>
+    </div>
+    <div class="card">
+      <h3>Cơ cấu Chi (theo nhóm phân loại)</h3>
+      <canvas id="chartChiCat" height="220"></canvas>
+    </div>
+    <div class="card">
+      <h3>Thu / Chi theo Nhân viên</h3>
+      <div style="max-height:280px;overflow:auto">
+        <table id="tblNV"><thead><tr><th>Nhân viên</th><th>Thu</th><th>Chi</th><th>Còn lại</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
+
+  <div class="warn">
+    <h3>⚠️ Chi chưa phân loại – cần rà soát (top 50, sắp theo số tiền giảm dần)</h3>
+    <div style="max-height:320px;overflow:auto">
+      <table id="tblChua"><thead><tr><th>Nhân viên</th><th>Ngày</th><th>Nội dung</th><th>Tag</th><th>Số tiền</th></tr></thead><tbody></tbody></table>
+    </div>
+    <p style="font-size:12px;color:#8a6b2f;margin-top:8px">
+      👉 Để giảm danh sách này: mở sheet <b>QUY_TAC_PHAN_LOAI</b> (cột A = từ khoá xuất hiện trong "Nội dung", cột B = tên nhóm) rồi bấm "Tải lại dữ liệu".
+    </p>
+  </div>
+
+  <script>
+    let DATA = null;
+    let charts = {};
+
+    function fmt(n){ return new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' đ'; }
+
+    function loadData(){
+      document.getElementById('loading').innerText = 'Đang tải...';
+      google.script.run.withSuccessHandler(onData).withFailureHandler(onError).getDashboardData();
+    }
+    function onError(e){
+      document.getElementById('loading').innerText = 'Lỗi: ' + e.message;
+    }
+    function onData(data){
+      DATA = data;
+      document.getElementById('loading').innerText = '';
+      const sel = document.getElementById('fNV');
+      sel.innerHTML = '<option value="ALL">Tất cả</option>' + data.nvList.map(nv => `<option value="${nv}">${nv}</option>`).join('');
+      render();
+    }
+
+    function currentRaw(){
+      const nv = document.getElementById('fNV').value;
+      if (nv === 'ALL') return DATA.raw;
+      return DATA.raw.filter(r => r.nv === nv);
+    }
+
+    function render(){
+      const rows = currentRaw();
+      const gran = document.getElementById('fGranularity').value; // key field name: date/week/month/quarter
+      const fieldMap = { byDay:'date', byWeek:'week', byMonth:'month', byQuarter:'quarter' };
+      const field = fieldMap[gran];
+
+      // KPI
+      let thu=0, chi=0, chua=0;
+      rows.forEach(r=>{
+        if(r.loai==='Thu') thu+=r.sotien; else chi+=r.sotien;
+        if(r.loai==='Chi' && r.category.indexOf('Chưa phân loại')>=0) chua+=r.sotien;
+      });
+      document.getElementById('kpiThu').innerText = fmt(thu);
+      document.getElementById('kpiChi').innerText = fmt(chi);
+      document.getElementById('kpiNet').innerText = fmt(thu-chi);
+      document.getElementById('kpiChua').innerText = fmt(chua);
+
+      // time series
+      const tmap = {};
+      rows.forEach(r=>{
+        const k = r[field];
+        if(!tmap[k]) tmap[k] = {thu:0, chi:0};
+        if(r.loai==='Thu') tmap[k].thu += r.sotien; else tmap[k].chi += r.sotien;
+      });
+      const keys = Object.keys(tmap).sort();
+      drawBar('chartTime', keys, [
+        {label:'Thu', data: keys.map(k=>tmap[k].thu), backgroundColor:'#0d9f5b'},
+        {label:'Chi', data: keys.map(k=>tmap[k].chi), backgroundColor:'#e0473d'}
+      ]);
+
+      // category breakdown (recompute từ rows đã lọc để đúng theo NV đang chọn)
+      const thuCat = {}, chiCat = {};
+      rows.forEach(r=>{
+        const m = r.loai==='Thu' ? thuCat : chiCat;
+        m[r.category] = (m[r.category]||0) + r.sotien;
+      });
+      drawPie('chartThuCat', thuCat);
+      drawPie('chartChiCat', chiCat);
+
+      // bảng theo NV (luôn hiển thị tất cả NV để so sánh, không phụ thuộc filter)
+      const tbody = document.querySelector('#tblNV tbody');
+      tbody.innerHTML = DATA.byNV.map(o=>`<tr><td>${o.nv}</td><td class="thu">${fmt(o.thu)}</td><td class="chi">${fmt(o.chi)}</td><td>${fmt(o.conlai)}</td></tr>`).join('');
+
+      // bảng chưa phân loại (theo filter NV)
+      const chuaRows = rows.filter(r=>r.loai==='Chi' && r.category.indexOf('Chưa phân loại')>=0)
+                            .sort((a,b)=>b.sotien-a.sotien).slice(0,50);
+      const tbody2 = document.querySelector('#tblChua tbody');
+      tbody2.innerHTML = chuaRows.map(r=>`<tr><td>${r.nv}</td><td>${r.date}</td><td style="text-align:left">${r.noidung||''}</td><td>${r.tag||''}</td><td>${fmt(r.sotien)}</td></tr>`).join('');
+    }
+
+    function drawBar(id, labels, datasets){
+      if(charts[id]) charts[id].destroy();
+      charts[id] = new Chart(document.getElementById(id), {
+        type:'bar',
+        data:{ labels, datasets },
+        options:{ responsive:true, plugins:{legend:{position:'bottom'}}, scales:{y:{ticks:{callback:v=>new Intl.NumberFormat('vi-VN').format(v)}}} }
+      });
+    }
+    function drawPie(id, obj){
+      if(charts[id]) charts[id].destroy();
+      const labels = Object.keys(obj);
+      const data = Object.values(obj);
+      charts[id] = new Chart(document.getElementById(id), {
+        type:'doughnut',
+        data:{ labels, datasets:[{ data, backgroundColor:['#2f6fed','#0d9f5b','#e0473d','#f5a623','#9b59b6','#1abc9c','#7a8291','#e67e22'] }] },
+        options:{ responsive:true, plugins:{legend:{position:'bottom'}} }
+      });
+    }
+
+    document.getElementById('fNV').addEventListener('change', render);
+    document.getElementById('fGranularity').addEventListener('change', render);
+    loadData();
+  </script>
+</body>
+</html>
